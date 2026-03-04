@@ -1,6 +1,9 @@
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-  const API_BASE = window.__API_BASE__ || "";
+  const API_BASE = "https://jo-ai.onrender.com";
+  const CHAT_BACKEND_URL = `${API_BASE}/chat`;
+  const CODE_BACKEND_URL = `${API_BASE}/code`;
+  const IMAGE_BACKEND_URL = `${API_BASE}/image`;
 
   const statusEl = document.getElementById("status");
   const userInfoEl = document.getElementById("userInfo");
@@ -13,6 +16,9 @@
   const promptType = document.getElementById("promptType");
   const imageTypeWrap = document.getElementById("imageTypeWrap");
   const imageType = document.getElementById("imageType");
+  const modelProfile = document.getElementById("modelProfile");
+  const kimiImageWrap = document.getElementById("kimiImageWrap");
+  const kimiImage = document.getElementById("kimiImage");
   const sendBtn = document.getElementById("sendBtn");
   const clearBtn = document.getElementById("clearBtn");
   const apiState = document.getElementById("apiState");
@@ -22,7 +28,6 @@
   let activeMode = "chat";
 
   function apiUrl(path) {
-    if (!API_BASE) return path;
     return `${API_BASE}${path}`;
   }
 
@@ -49,6 +54,7 @@
         "Describe your goal, audience, tone, constraints, and output format.";
       promptTypeWrap.hidden = false;
       imageTypeWrap.hidden = true;
+      kimiImageWrap.hidden = true;
       imagePreview.hidden = true;
       imagePreview.removeAttribute("src");
     } else if (mode === "image") {
@@ -57,9 +63,17 @@
         "Describe subject, scene, mood, composition, and any details you want.";
       promptTypeWrap.hidden = true;
       imageTypeWrap.hidden = false;
+      kimiImageWrap.hidden = true;
+    } else if (mode === "kimi") {
+      inputLabel.textContent = "Describe task";
+      aiInput.placeholder = "Optional instruction, e.g. Describe what is in this image.";
+      promptTypeWrap.hidden = true;
+      imageTypeWrap.hidden = true;
+      kimiImageWrap.hidden = false;
     } else {
       promptTypeWrap.hidden = true;
       imageTypeWrap.hidden = true;
+      kimiImageWrap.hidden = true;
       promptType.value = "";
       if (mode === "code") {
         inputLabel.textContent = "Code request";
@@ -82,22 +96,36 @@
     }
 
     const payload = { message: text };
-    let endpoint = "/api/chat";
-    if (activeMode === "code") endpoint = "/api/code";
-    if (activeMode === "research") endpoint = "/api/research";
-    if (activeMode === "prompt") {
-      endpoint = "/api/prompt";
-      payload.prompt_type = (promptType.value || "").trim();
-      if (!payload.prompt_type) {
-        aiOutput.textContent = "Please enter a prompt type first.";
-        return;
+    let requestUrl = CHAT_BACKEND_URL;
+
+    if (activeMode !== "chat") {
+      payload.model_profile = modelProfile ? modelProfile.value : "default";
+      if (activeMode === "code") {
+        requestUrl = CODE_BACKEND_URL;
       }
-    } else if (activeMode === "image") {
-      endpoint = "/api/image";
-      payload.image_type = (imageType.value || "").trim();
-      if (!payload.image_type) {
-        aiOutput.textContent = "Please choose an image style.";
-        return;
+      if (activeMode === "research") requestUrl = apiUrl("/api/research");
+      if (activeMode === "prompt") {
+        requestUrl = apiUrl("/api/prompt");
+        payload.prompt_type = (promptType.value || "").trim();
+        if (!payload.prompt_type) {
+          aiOutput.textContent = "Please enter a prompt type first.";
+          return;
+        }
+      } else if (activeMode === "image") {
+        requestUrl = IMAGE_BACKEND_URL;
+        payload.image_type = (imageType.value || "").trim();
+        if (!payload.image_type) {
+          aiOutput.textContent = "Please choose an image style.";
+          return;
+        }
+      } else if (activeMode === "kimi") {
+        requestUrl = apiUrl("/api/kimi_image_describer");
+        const file = kimiImage && kimiImage.files ? kimiImage.files[0] : null;
+        if (!file) {
+          aiOutput.textContent = "Please upload an image first.";
+          return;
+        }
+        payload.image_base64 = await fileToBase64(file);
       }
     }
 
@@ -105,12 +133,11 @@
     sendBtn.disabled = true;
 
     try {
-      const response = await fetch(apiUrl(endpoint), {
+      const { response, data } = await fetchJson(requestUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await response.json();
       if (!response.ok) {
         aiOutput.textContent = data.error || "Request failed.";
         imagePreview.hidden = true;
@@ -151,12 +178,11 @@
 
   async function checkApiHealth() {
     try {
-      const response = await fetch(apiUrl("/api/health"), { method: "GET" });
+      const { response, data } = await fetchJson(apiUrl("/api/health"), { method: "GET" });
       if (!response.ok) {
         setStatus("API offline");
         return;
       }
-      const data = await response.json();
       if (data && data.ok) {
         setStatus(tg ? "Connected + API ready" : "API ready");
       } else {
@@ -165,6 +191,33 @@
     } catch (_error) {
       setStatus("API offline");
     }
+  }
+
+  async function fetchJson(url, options) {
+    const response = await fetch(url, options);
+    const raw = await response.text();
+    let data = null;
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch (_error) {
+      const preview = raw.slice(0, 120).replace(/\s+/g, " ");
+      throw new Error(`Backend returned non-JSON response. Preview: ${preview}`);
+    }
+    return { response, data };
+  }
+
+  async function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result || "";
+        const text = String(result);
+        const comma = text.indexOf(",");
+        resolve(comma >= 0 ? text.slice(comma + 1) : text);
+      };
+      reader.onerror = () => reject(new Error("Failed to read file."));
+      reader.readAsDataURL(file);
+    });
   }
 
   function wireTabs() {

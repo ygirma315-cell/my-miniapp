@@ -28,12 +28,21 @@
       </nav>
 
       <section id="ai" class="panel active">
+        <div class="card">
+          <label for="modelProfile">Model Profile</label>
+          <select id="modelProfile">
+            <option value="deepseek_reasoning">DeepSeek Reasoning</option>
+            <option value="deepseek_thinking">DeepSeek Thinking</option>
+          </select>
+        </div>
+
         <div class="mode-grid">
-          <button class="mode active" data-mode="chat">Chat</button>
+          <button class="mode active" data-mode="chat">JO AI Chat</button>
           <button class="mode" data-mode="code">Code Generator</button>
           <button class="mode" data-mode="research">Research</button>
           <button class="mode" data-mode="prompt">Prompt Generator</button>
           <button class="mode" data-mode="image">Image Generator</button>
+          <button class="mode" data-mode="kimi">Kimi Image Describer</button>
         </div>
 
         <div class="card" id="promptTypeWrap" hidden>
@@ -52,6 +61,11 @@
             <option value="render_3d">3D Render</option>
             <option value="concept_art">Concept Art</option>
           </select>
+        </div>
+
+        <div class="card" id="kimiImageWrap" hidden>
+          <label for="kimiImage">Upload image</label>
+          <input id="kimiImage" type="file" accept="image/*" />
         </div>
 
         <div class="card">

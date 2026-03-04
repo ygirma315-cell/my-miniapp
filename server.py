@@ -36,6 +36,31 @@ def _image_service() -> ImageGenerationService:
     )
 
 
+def _profile_options(payload: dict[str, object]) -> dict[str, object]:
+    profile_raw = payload.get("model_profile")
+    profile = profile_raw.strip() if isinstance(profile_raw, str) else "default"
+    deepseek_model = os.getenv("DEEPSEEK_MODEL", "deepseek-ai/deepseek-v3.2").strip()
+    deepseek_api_key = os.getenv("DEEPSEEK_API_KEY", "").strip() or None
+
+    if profile == "deepseek_thinking":
+        return {
+            "model_override": deepseek_model,
+            "api_key_override": deepseek_api_key,
+            "thinking": True,
+        }
+    if profile == "deepseek_reasoning":
+        return {
+            "model_override": deepseek_model,
+            "api_key_override": deepseek_api_key,
+            "thinking": False,
+        }
+    return {
+        "model_override": deepseek_model,
+        "api_key_override": deepseek_api_key,
+        "thinking": False,
+    }
+
+
 async def _parse_json(request: web.Request) -> dict[str, object]:
     try:
         payload = await request.json()
@@ -56,9 +81,17 @@ def _extract_text(payload: dict[str, object], key: str = "message") -> str:
 async def _handle_mode(request: web.Request, mode: Literal["chat", "code", "research", "prompt"]) -> web.Response:
     payload = await _parse_json(request)
     message = _extract_text(payload)
+    profile_options = _profile_options(payload)
     service = _chat_service()
     try:
-        output = await service.generate_reply(message, history=[], mode=mode)
+        output = await service.generate_reply(
+            message,
+            history=[],
+            mode=mode,
+            model_override=profile_options.get("model_override"),  # type: ignore[arg-type]
+            api_key_override=profile_options.get("api_key_override"),  # type: ignore[arg-type]
+            thinking=bool(profile_options.get("thinking", False)),
+        )
     except AIServiceError as exc:
         return web.json_response({"error": str(exc)}, status=502)
     except asyncio.TimeoutError:
@@ -84,6 +117,7 @@ async def prompt_handler(request: web.Request) -> web.Response:
     payload = await _parse_json(request)
     prompt_type = _extract_text(payload, key="prompt_type")
     message = _extract_text(payload, key="message")
+    profile_options = _profile_options(payload)
     service = _chat_service()
     composed = (
         f"Prompt type: {prompt_type}\n"
@@ -91,7 +125,14 @@ async def prompt_handler(request: web.Request) -> web.Response:
         "Generate one optimized prompt."
     )
     try:
-        output = await service.generate_reply(composed, history=[], mode="prompt")
+        output = await service.generate_reply(
+            composed,
+            history=[],
+            mode="prompt",
+            model_override=profile_options.get("model_override"),  # type: ignore[arg-type]
+            api_key_override=profile_options.get("api_key_override"),  # type: ignore[arg-type]
+            thinking=bool(profile_options.get("thinking", False)),
+        )
     except AIServiceError as exc:
         return web.json_response({"error": str(exc)}, status=502)
     except asyncio.TimeoutError:
@@ -105,6 +146,7 @@ async def image_handler(request: web.Request) -> web.Response:
     payload = await _parse_json(request)
     image_type = _extract_text(payload, key="image_type")
     message = _extract_text(payload, key="message")
+    profile_options = _profile_options(payload)
     chat_service = _chat_service()
     image_service = _image_service()
 
@@ -126,7 +168,14 @@ async def image_handler(request: web.Request) -> web.Response:
         "Generate one optimized image prompt with subject detail, lighting, environment, style and quality tags."
     )
     try:
-        optimized = await chat_service.generate_reply(composed, history=[], mode="image_prompt")
+        optimized = await chat_service.generate_reply(
+            composed,
+            history=[],
+            mode="image_prompt",
+            model_override=profile_options.get("model_override"),  # type: ignore[arg-type]
+            api_key_override=profile_options.get("api_key_override"),  # type: ignore[arg-type]
+            thinking=bool(profile_options.get("thinking", False)),
+        )
     except AIServiceError as exc:
         return web.json_response({"error": str(exc)}, status=502)
     except asyncio.TimeoutError:
@@ -165,6 +214,49 @@ async def image_handler(request: web.Request) -> web.Response:
     )
 
 
+async def kimi_image_describer_handler(request: web.Request) -> web.Response:
+    payload = await _parse_json(request)
+    message = payload.get("message")
+    user_text = message.strip() if isinstance(message, str) and message.strip() else "Describe this image."
+    image_raw = payload.get("image_base64")
+    if not isinstance(image_raw, str) or not image_raw.strip():
+        return web.json_response({"error": "'image_base64' must be a non-empty string."}, status=400)
+
+    kimi_model = os.getenv("KIMI_MODEL", "moonshotai/kimi-k2.5").strip()
+    kimi_api_key = os.getenv("KIMI_API_KEY", "").strip() or None
+    service = _chat_service()
+    try:
+        import base64
+
+        image_bytes = base64.b64decode(image_raw.strip())
+    except Exception:
+        return web.json_response({"error": "Invalid base64 image payload."}, status=400)
+
+    try:
+        output = await service.generate_reply_with_image(
+            user_text,
+            image_bytes,
+            mode="image_describe",
+            model_override=kimi_model,
+            api_key_override=kimi_api_key,
+            thinking=False,
+        )
+    except AIServiceError as exc:
+        text = str(exc).lower()
+        if "empty image description" in text or "did not return image description choices" in text:
+            return web.json_response(
+                {"output": "I couldn't clearly understand this image. Please try another image."},
+                status=200,
+            )
+        return web.json_response(
+            {"error": "Kimi image describer is temporarily unavailable or timed out. Please try again shortly."},
+            status=502,
+        )
+    except Exception:
+        return web.json_response({"error": "Unexpected server error."}, status=500)
+    return web.json_response({"output": output})
+
+
 async def health_handler(request: web.Request) -> web.Response:
     _ = request
     return web.json_response({"ok": True})
@@ -184,13 +276,14 @@ async def cors_middleware(request: web.Request, handler):
 
 def create_app() -> web.Application:
     _load_env()
-    app = web.Application(middlewares=[cors_middleware])
+    app = web.Application(middlewares=[cors_middleware], client_max_size=10 * 1024**2)
     app.router.add_get("/api/health", health_handler)
     app.router.add_post("/api/chat", chat_handler)
     app.router.add_post("/api/code", code_handler)
     app.router.add_post("/api/research", research_handler)
     app.router.add_post("/api/prompt", prompt_handler)
     app.router.add_post("/api/image", image_handler)
+    app.router.add_post("/api/kimi_image_describer", kimi_image_describer_handler)
     app.router.add_options("/api/{tail:.*}", lambda _: web.Response(status=204))
     app.router.add_static("/", path=Path(__file__).resolve().parent, show_index=True)
     return app
