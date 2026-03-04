@@ -1,5 +1,6 @@
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  const API_BASE = window.__API_BASE__ || "";
 
   const statusEl = document.getElementById("status");
   const userInfoEl = document.getElementById("userInfo");
@@ -19,6 +20,11 @@
   const imagePreview = document.getElementById("imagePreview");
 
   let activeMode = "chat";
+
+  function apiUrl(path) {
+    if (!API_BASE) return path;
+    return `${API_BASE}${path}`;
+  }
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
@@ -99,7 +105,7 @@
     sendBtn.disabled = true;
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(apiUrl(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -131,7 +137,7 @@
 
   function initTelegram() {
     if (!tg) {
-      setStatus("Running in browser mode");
+      setStatus("Browser mode");
       return;
     }
     tg.ready();
@@ -141,6 +147,24 @@
       "there";
     setStatus("Connected");
     setUserInfo(`Hi, ${name}`);
+  }
+
+  async function checkApiHealth() {
+    try {
+      const response = await fetch(apiUrl("/api/health"), { method: "GET" });
+      if (!response.ok) {
+        setStatus("API offline");
+        return;
+      }
+      const data = await response.json();
+      if (data && data.ok) {
+        setStatus(tg ? "Connected + API ready" : "API ready");
+      } else {
+        setStatus("API offline");
+      }
+    } catch (_error) {
+      setStatus("API offline");
+    }
   }
 
   function wireTabs() {
@@ -293,6 +317,7 @@
   }
 
   initTelegram();
+  checkApiHealth();
   wireTabs();
   wireModes();
   wireActions();

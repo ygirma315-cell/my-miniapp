@@ -165,6 +165,11 @@ async def image_handler(request: web.Request) -> web.Response:
     )
 
 
+async def health_handler(request: web.Request) -> web.Response:
+    _ = request
+    return web.json_response({"ok": True})
+
+
 @web.middleware
 async def cors_middleware(request: web.Request, handler):
     if request.method == "OPTIONS":
@@ -180,6 +185,7 @@ async def cors_middleware(request: web.Request, handler):
 def create_app() -> web.Application:
     _load_env()
     app = web.Application(middlewares=[cors_middleware])
+    app.router.add_get("/api/health", health_handler)
     app.router.add_post("/api/chat", chat_handler)
     app.router.add_post("/api/code", code_handler)
     app.router.add_post("/api/research", research_handler)
